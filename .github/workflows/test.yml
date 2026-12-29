@@ -1,0 +1,96 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  check:
+    name: Typecheck and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Makes next-env.d.ts and the route types, which are not in Git.
+      - run: npx next typegen
+      - run: npm run typecheck
+      - run: npm run lint
+
+  test:
+    name: Vitest (PostgreSQL, Redis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The user, password and database match .env.test, which the tests load themselves.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rankforge
+          POSTGRES_PASSWORD: rankforge
+          POSTGRES_DB: rankforge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U rankforge -d rankforge_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  build:
+    name: Production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Throw-away values. The build does not connect to a database.
+    env:
+      DATABASE_URL: postgres://rankforge:rankforge@localhost:5432/rankforge_test
+      REDIS_URL: redis://localhost:6379/1
+      APP_URL: http://localhost:3000
+      SESSION_SECRET: ci-only-session-secret-0123456789-0123456789
+      ENCRYPTION_KEY: ci-only-encryption-key-0123456789-0123456789
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
